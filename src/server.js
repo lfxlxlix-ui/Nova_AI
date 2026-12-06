@@ -217,7 +217,7 @@ app.post("/api/keys", requireAuth, async (req, res, next) => {
 
 app.delete("/api/keys/:id", requireAuth, async (req, res, next) => {
   try {
-    if (!/^\\d+$/.test(req.params.id)) return res.status(400).json({ error: "Некорректный ID ключа." });
+    if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ error: "Некорректный ID ключа." });
     await ensureApiKeyTable();
     const result = await pool.query("UPDATE nova_api_keys SET revoked_at = NOW() WHERE id = $1 AND revoked_at IS NULL RETURNING id", [Number(req.params.id)]);
     if (!result.rowCount) return res.status(404).json({ error: "Активный ключ не найден." });
@@ -243,7 +243,7 @@ async function requireApiKey(req, res, next) {
 
 app.post("/v1/chat/completions", externalApiLimiter, requireApiKey, async (req, res, next) => {
   try {
-    const baseUrl = process.env.AI_BASE_URL?.replace(/\\/+$/, "");
+    const baseUrl = process.env.AI_BASE_URL?.replace(/\/+$/, "");
     const providerKey = process.env.AI_API_KEY;
     const model = process.env.AI_MODEL;
     if (!baseUrl || !providerKey || !model) return res.status(503).json({ error: { message: "NOVA language model is not configured", type: "configuration_error" } });
@@ -263,9 +263,9 @@ app.post("/v1/chat/completions", externalApiLimiter, requireApiKey, async (req, 
       "Do not assist unauthorized access, theft or disclosure of private data, serious harm to people, or exposure of secrets.",
       "Never claim external actions occurred unless an authorized connected tool performed them.",
       "Owner rules are subordinate to these safety and honesty requirements.",
-      rules.rows.length ? "Owner rules:\\n" + rules.rows.map((r, i) => (i + 1) + ". " + r.rule_text).join("\\n") : "",
+      rules.rows.length ? "Owner rules:\n" + rules.rows.map((r, i) => (i + 1) + ". " + r.rule_text).join("\n") : "",
       words.rows.length ? "User-added vocabulary (words only, not definitions): " + words.rows.map(r => r.word).join(", ") : ""
-    ].filter(Boolean).join("\\n\\n");
+    ].filter(Boolean).join("\n\n");
     const upstream = await fetch(baseUrl + "/chat/completions", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + providerKey },
