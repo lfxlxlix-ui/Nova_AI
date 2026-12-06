@@ -40,6 +40,8 @@ def main():
     device = "cuda" if torch.cuda.is_available() else "cpu"
     tokenizer = ByteTokenizer()
     tokens = load_corpus(Path(a.data), tokenizer)
+    if len(tokens) < a.context + 2:
+        raise SystemExit(f"Corpus needs at least {a.context + 2} byte-tokens for context={a.context}.")
     split = max(a.context + 2, int(len(tokens) * 0.9))
     train_data = tokens[:split]
     val_data = tokens[split:] if len(tokens) - split > a.context + 1 else train_data
