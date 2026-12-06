@@ -5,7 +5,7 @@ import session from "express-session";
 import pgSession from "connect-pg-simple";
 import pg from "pg";
 import { rateLimit } from "express-rate-limit";
-import { timingSafeEqual, createHash } from "node:crypto";
+import { timingSafeEqual, createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -188,6 +188,97 @@ app.post("/api/training/words", requireAuth, async (req, res, next) => {
   }
 });
 
+function sha256(value) {
+  return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+async function ensureApiKeyTable() {
+  await pool.query("CREATE TABLE IF NOT EXISTS nova_api_keys (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, key_prefix TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), last_used_at TIMESTAMPTZ, revoked_at TIMESTAMPTZ)");
+}
+
+app.get("/api/keys", requireAuth, async (_req, res, next) => {
+  try {
+    await ensureApiKeyTable();
+    const result = await pool.query("SELECT id, name, key_prefix, created_at, last_used_at, revoked_at FROM nova_api_keys ORDER BY id DESC");
+    res.json({ ok: true, keys: result.rows });
+  } catch (error) { next(error); }
+});
+
+app.post("/api/keys", requireAuth, async (req, res, next) => {
+  try {
+    const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
+    if (!name || name.length > 80) return res.status(400).json({ error: "Укажи название ключа (до 80 символов)." });
+    await ensureApiKeyTable();
+    const key = "nova_live_" + randomBytes(32).toString("base64url");
+    const saved = await pool.query("INSERT INTO nova_api_keys (name, key_hash, key_prefix) VALUES ($1, $2, $3) RETURNING id, name, key_prefix, created_at", [name, sha256(key), key.slice(0, 17)]);
+    res.status(201).json({ ok: true, key, record: saved.rows[0], warning: "Скопируй ключ сейчас: повторно показать его будет невозможно." });
+  } catch (error) { next(error); }
+});
+
+app.delete("/api/keys/:id", requireAuth, async (req, res, next) => {
+  try {
+    if (!/^\\d+$/.test(req.params.id)) return res.status(400).json({ error: "Некорректный ID ключа." });
+    await ensureApiKeyTable();
+    const result = await pool.query("UPDATE nova_api_keys SET revoked_at = NOW() WHERE id = $1 AND revoked_at IS NULL RETURNING id", [Number(req.params.id)]);
+    if (!result.rowCount) return res.status(404).json({ error: "Активный ключ не найден." });
+    res.json({ ok: true, revoked: true });
+  } catch (error) { next(error); }
+});
+
+const externalApiLimiter = rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: "draft-7", legacyHeaders: false });
+
+async function requireApiKey(req, res, next) {
+  try {
+    const authorization = req.get("authorization") || "";
+    const match = authorization.match(/^Bearer (nova_live_[A-Za-z0-9_-]{30,})$/);
+    if (!match) return res.status(401).json({ error: { message: "Missing or invalid NOVA API bearer token", type: "authentication_error" } });
+    await ensureApiKeyTable();
+    const result = await pool.query("SELECT id FROM nova_api_keys WHERE key_hash = $1 AND revoked_at IS NULL", [sha256(match[1])]);
+    if (!result.rowCount) return res.status(401).json({ error: { message: "Invalid or revoked NOVA API key", type: "authentication_error" } });
+    req.novaApiKeyId = result.rows[0].id;
+    await pool.query("UPDATE nova_api_keys SET last_used_at = NOW() WHERE id = $1", [req.novaApiKeyId]);
+    next();
+  } catch (error) { next(error); }
+}
+
+app.post("/v1/chat/completions", externalApiLimiter, requireApiKey, async (req, res, next) => {
+  try {
+    const baseUrl = process.env.AI_BASE_URL?.replace(/\\/+$/, "");
+    const providerKey = process.env.AI_API_KEY;
+    const model = process.env.AI_MODEL;
+    if (!baseUrl || !providerKey || !model) return res.status(503).json({ error: { message: "NOVA language model is not configured", type: "configuration_error" } });
+    const input = req.body?.messages;
+    if (!Array.isArray(input) || input.length === 0 || input.length > 40) return res.status(400).json({ error: { message: "messages must be a non-empty array with at most 40 entries", type: "invalid_request_error" } });
+    const messages = [];
+    for (const item of input) {
+      if (!item || !["user", "assistant"].includes(item.role) || typeof item.content !== "string" || item.content.length > 12000) return res.status(400).json({ error: { message: "Only user/assistant text messages are accepted; each content must be <= 12000 characters", type: "invalid_request_error" } });
+      messages.push({ role: item.role, content: item.content });
+    }
+    const [rules, words] = await Promise.all([
+      pool.query("SELECT rule_text FROM nova_system_rules WHERE enabled = TRUE ORDER BY id ASC LIMIT 100"),
+      pool.query("SELECT word FROM nova_training_words ORDER BY created_at DESC LIMIT 300")
+    ]);
+    const system = [
+      "You are NOVA AI. Help with safe, legitimate requests directly and accurately.",
+      "Do not assist unauthorized access, theft or disclosure of private data, serious harm to people, or exposure of secrets.",
+      "Never claim external actions occurred unless an authorized connected tool performed them.",
+      "Owner rules are subordinate to these safety and honesty requirements.",
+      rules.rows.length ? "Owner rules:\\n" + rules.rows.map((r, i) => (i + 1) + ". " + r.rule_text).join("\\n") : "",
+      words.rows.length ? "User-added vocabulary (words only, not definitions): " + words.rows.map(r => r.word).join(", ") : ""
+    ].filter(Boolean).join("\\n\\n");
+    const upstream = await fetch(baseUrl + "/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + providerKey },
+      body: JSON.stringify({ model, messages: [{ role: "system", content: system }, ...messages], temperature: 0.7, stream: false }),
+      signal: AbortSignal.timeout(60000)
+    });
+    const data = await upstream.json().catch(() => ({}));
+    if (!upstream.ok) return res.status(502).json({ error: { message: "Configured model provider returned an error", type: "upstream_error" } });
+    const answer = data?.choices?.[0]?.message?.content;
+    if (typeof answer !== "string" || !answer.trim()) return res.status(502).json({ error: { message: "Model returned an empty response", type: "upstream_error" } });
+    res.json({ id: "chatcmpl-nova-" + randomBytes(8).toString("hex"), object: "chat.completion", created: Math.floor(Date.now() / 1000), model: "NOVA 1.0 Astra", choices: [{ index: 0, message: { role: "assistant", content: answer.trim() }, finish_reason: "stop" }] });
+  } catch (error) { next(error); }
+});
 app.get("/api/system-rules", requireAuth, async (_req, res, next) => {
   try {
     await pool.query(`
