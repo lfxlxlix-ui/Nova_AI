@@ -30,7 +30,7 @@
   <div class="shell">
     <header><div class="brand"><div class="logo">N</div><span>NOVA AI</span></div><div class="status"><i></i><span id="statusText">Инициализация</span></div></header>
     <main>
-      <section id="trainingView" class="view">
+      <section id="trainingView" class="view hidden">
         <div class="eyebrow">NOVA / DEVELOPMENT</div>
         <h1>Создаём свой<br>искусственный интеллект.</h1>
         <p class="sub">Собственная модель, которая будет понимать русский, английский, транслит, опечатки и смешанные сообщения.</p>
@@ -42,7 +42,7 @@
           <div class="feature"><span class="dot"></span><p><strong>Статус:</strong> подготовка обучающей системы</p></div>
         </div>
       </section>
-      <section id="chatView" class="view hidden">
+      <section id="chatView" class="view">
         <div class="eyebrow">NOVA / CHAT</div><h1>Чат с NOVA.</h1>
         <p class="sub">Интерфейс чата готовится. Собственная языковая модель пока не подключена, поэтому отправка сообщений временно отключена.</p>
         <div class="chat-box"><div id="chatLog" class="chat-log">Когда модель будет готова, здесь появится диалог с NOVA.</div><form id="chatForm" class="chat-row"><input id="chatInput" placeholder="Напиши сообщение..." autocomplete="off" disabled><button class="primary" disabled>Отправить</button></form></div>
@@ -50,8 +50,8 @@
     </main>
   </div>
   <nav class="bottom-nav" aria-label="Основная навигация">
-    <button id="trainingTab" class="nav-btn active" type="button">✦ Обучение</button>
-    <button id="chatTab" class="nav-btn" type="button">◉ Чат</button>
+    <button id="chatTab" class="nav-btn active" type="button">◉ Чат</button>
+    <button id="trainingTab" class="nav-btn" type="button">✦ Обучение</button>
   </nav>
   <div id="loginWrap" class="login-wrap">
     <form id="loginForm" class="login">
@@ -114,6 +114,7 @@
       const data = await response.json();
       $("chatLog").textContent = data.error || "Пока недоступно";
     });
+    showView("chat");
     checkSession();
   </script>
 </body>
