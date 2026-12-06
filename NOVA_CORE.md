@@ -21,7 +21,7 @@ Create a virtual environment, then install dependencies:
 
 ## Prepare training data
 
-Put UTF-8 .txt files in data/corpus/. The trainer reads files recursively. Use diverse, high-quality text that you have permission to use. Do not include passwords, private messages, or personal data.
+Put UTF-8 .txt files in data/corpus/. The trainer reads files recursively and streams them into compact token storage to reduce peak RAM usage. Use diverse, high-quality text that you have permission to use. Do not include passwords, private messages, or personal data.
 
 ## Train a first experiment
 
