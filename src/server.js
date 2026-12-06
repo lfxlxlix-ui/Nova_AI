@@ -9,6 +9,7 @@ import { timingSafeEqual, createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Busboy from "busboy";
+import { StringDecoder } from "node:string_decoder";
 
 const required = ["DATABASE_URL", "SESSION_SECRET", "AI_PASSWORD"];
 for (const key of required) {
@@ -236,16 +237,20 @@ async function parseWordUpload(req) {
       }
       fileFound = true;
       filename = String(info.filename || "upload.txt").slice(0, 180);
+      const decoder = new StringDecoder("utf8");
       if (!filename.toLowerCase().endsWith(".txt")) invalidReason = "Поддерживаются только TXT-файлы.";
       stream.on("data", (chunk) => {
         byteCount += chunk.length;
-        remainder += chunk.toString("utf8");
+        remainder += decoder.write(chunk);
         const parts = remainder.split(",");
         remainder = parts.pop() ?? "";
         for (const part of parts) addToken(part);
       });
       stream.on("limit", () => { invalidReason = "Файл слишком большой (максимум 100 МБ)."; });
-      stream.on("end", () => addToken(remainder));
+      stream.on("end", () => {
+        remainder += decoder.end();
+        addToken(remainder);
+      });
     });
     parser.on("filesLimit", () => { invalidReason = "Можно загрузить только один файл за раз."; });
     parser.on("error", reject);
