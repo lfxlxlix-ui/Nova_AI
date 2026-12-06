@@ -529,9 +529,26 @@ app.get("/api/system-rules", requireAuth, async (_req, res, next) => {
 app.get("/api/chat/history", requireAuth, async (req, res, next) => {
   try {
     const conversationId = req.query.conversationId;
-    if (typeof conversationId !== "string" || !/^[0-9a-f-]{36}$/i.test(conversationId)) {
+    if (typeof conversationId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(conversationId)) {
       return res.json({ ok: true, messages: [] });
     }
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS nova_conversations (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        title TEXT NOT NULL DEFAULT 'Новый диалог',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS nova_messages (
+        id BIGSERIAL PRIMARY KEY,
+        conversation_id UUID NOT NULL REFERENCES nova_conversations(id) ON DELETE CASCADE,
+        role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+        content TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
     const result = await pool.query(
       "SELECT id, role, content, created_at FROM nova_messages WHERE conversation_id = $1 ORDER BY id ASC LIMIT 200",
       [conversationId]
