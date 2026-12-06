@@ -56,6 +56,17 @@
             <p id="uploadStatus" role="status" aria-live="polite" style="margin-top:12px">Пример: привет, мир, дом, hello, world</p>
           </div>
         </div>
+        <div class="card">
+          <h2>API NOVA</h2>
+          <p>Создавай отдельные ключи для своих приложений. Полный ключ показывается только один раз.</p>
+          <label for="apiKeyName">Название подключения</label>
+          <div class="chat-row" style="margin-top:0"><input id="apiKeyName" maxlength="80" placeholder="Например: мой сайт"><button id="createApiKey" class="primary" type="button">Создать ключ</button></div>
+          <p id="apiKeyStatus" role="status" aria-live="polite" style="margin-top:10px"></p>
+          <textarea id="newApiKey" readonly class="hidden" style="width:100%;min-height:74px;margin-top:10px;background:#090d18;color:var(--text);border:1px solid var(--line);border-radius:12px;padding:12px" aria-label="Новый API-ключ"></textarea>
+          <button id="copyApiKey" class="primary hidden" type="button" style="margin-top:8px">Скопировать ключ</button>
+          <div id="apiKeyList" style="margin-top:16px"></div>
+          <p style="margin-top:14px">API endpoint: <code>/v1/chat/completions</code>. Не вставляй секретный ключ в публичный frontend-код.</p>
+        </div>
       </section>
       <section id="chatView" class="view">
         <div class="eyebrow">NOVA / CHAT</div><h1>Чат с NOVA.</h1>
@@ -84,7 +95,7 @@
       $("trainingTab").classList.toggle("active", name === "training");
       $("chatTab").classList.toggle("active", name === "chat");
     }
-    $("trainingTab").addEventListener("click", () => showView("training"));
+    $("trainingTab").addEventListener("click", () => { showView("training"); loadApiKeys(); });
     $("chatTab").addEventListener("click", () => showView("chat"));
     async function checkSession() {
       try {
@@ -176,6 +187,62 @@
       } finally {
         button.disabled = false;
       }
+    });
+    async function loadApiKeys() {
+      const list = $("apiKeyList");
+      try {
+        const response = await fetch("/api/keys", { credentials: "same-origin" });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Не удалось загрузить ключи");
+        list.textContent = "";
+        for (const key of data.keys) {
+          const row = document.createElement("div");
+          row.className = "feature";
+          const info = document.createElement("p");
+          info.textContent = key.name + " · " + key.key_prefix + "… · " + (key.revoked_at ? "отозван" : "активен");
+          row.appendChild(info);
+          if (!key.revoked_at) {
+            const revoke = document.createElement("button");
+            revoke.type = "button";
+            revoke.className = "nav-btn";
+            revoke.textContent = "Отозвать";
+            revoke.addEventListener("click", async () => {
+              if (!confirm("Отозвать этот API-ключ? Подключения с ним перестанут работать.")) return;
+              const result = await fetch("/api/keys/" + key.id, { method: "DELETE", credentials: "same-origin" });
+              if (result.ok) loadApiKeys();
+              else $("apiKeyStatus").textContent = "Не удалось отозвать ключ.";
+            });
+            row.appendChild(revoke);
+          }
+          list.appendChild(row);
+        }
+        if (!data.keys.length) list.textContent = "Пока нет созданных API-ключей.";
+      } catch (error) { $("apiKeyStatus").textContent = error.message; }
+    }
+    $("createApiKey").addEventListener("click", async () => {
+      const name = $("apiKeyName").value.trim();
+      if (!name) { $("apiKeyStatus").textContent = "Введи название подключения."; return; }
+      const button = $("createApiKey");
+      button.disabled = true;
+      try {
+        const response = await fetch("/api/keys", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          credentials: "same-origin", body: JSON.stringify({ name })
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Не удалось создать ключ");
+        $("newApiKey").value = data.key;
+        $("newApiKey").classList.remove("hidden");
+        $("copyApiKey").classList.remove("hidden");
+        $("apiKeyStatus").textContent = data.warning;
+        $("apiKeyName").value = "";
+        loadApiKeys();
+      } catch (error) { $("apiKeyStatus").textContent = error.message; }
+      finally { button.disabled = false; }
+    });
+    $("copyApiKey").addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText($("newApiKey").value); $("apiKeyStatus").textContent = "Ключ скопирован. Храни его в секрете."; }
+      catch { $("apiKeyStatus").textContent = "Не удалось скопировать автоматически — выдели ключ и скопируй вручную."; }
     });
     let conversationId = localStorage.getItem("novaConversationId") || "";
     function addBubble(role, content) {
