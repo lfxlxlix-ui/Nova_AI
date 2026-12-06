@@ -41,7 +41,7 @@ app.use(helmet({
     }
   }
 }));
-app.use(express.json({ limit: "1mb" }));
+app.use(express.json({ limit: "105mb" }));
 
 const PgStore = pgSession(session);
 app.use(session({
@@ -201,13 +201,13 @@ app.post("/api/training/word", requireAuth, async (req, res, next) => {
 app.post("/api/training/words", requireAuth, async (req, res, next) => {
   try {
     const { filename, content } = req.body ?? {};
-    if (typeof content !== "string" || content.length > 900_000) {
-      return res.status(400).json({ error: "Файл пустой или слишком большой (максимум 1 МБ)." });
+    if (typeof content !== "string" || Buffer.byteLength(content, "utf8") > 100 * 1024 * 1024) {
+      return res.status(400).json({ error: "Файл пустой или слишком большой (максимум 100 МБ)." });
     }
     const words = [...new Set(content.split(",").map((item) => item.trim().toLocaleLowerCase("ru")).filter(Boolean))];
     if (words.length === 0) return res.status(400).json({ error: "В файле не найдено слов, разделённых запятыми." });
-    if (words.length > 300 || words.some((word) => word.length > 100)) {
-      return res.status(400).json({ error: "Для онлайн-проверки допускается до 300 слов за один файл; отдельное слово — до 100 символов." });
+    if (words.length > 10_000 || words.some((word) => word.length > 100)) {
+      return res.status(400).json({ error: "Допускается до 10 000 слов за один файл; отдельное слово — до 100 символов." });
     }
     await pool.query(`
       CREATE TABLE IF NOT EXISTS nova_training_words (
@@ -217,8 +217,8 @@ app.post("/api/training/words", requireAuth, async (req, res, next) => {
       )
     `);
     const checked = [];
-    for (let i = 0; i < words.length; i += 5) {
-      const batch = words.slice(i, i + 5);
+    for (let i = 0; i < words.length; i += 20) {
+      const batch = words.slice(i, i + 20);
       const results = await Promise.all(batch.map(async word => ({ word, result: await checkWordSpelling(word) })));
       checked.push(...results);
     }
