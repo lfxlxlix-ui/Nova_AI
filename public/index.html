@@ -40,6 +40,13 @@
           <div class="feature"><span class="dot"></span><p><strong>Языки:</strong> русский и English</p></div>
           <div class="feature"><span class="dot"></span><p><strong>Понимание:</strong> транслит, опечатки и смешанная речь</p></div>
           <div class="feature"><span class="dot"></span><p><strong>Статус:</strong> подготовка обучающей системы</p></div>
+          <div class="feature"><span class="dot"></span><p><strong>Словарь:</strong> загрузи TXT-файл, где слова разделены запятыми.</p></div>
+          <div style="margin-top:22px">
+            <label for="wordsFile">Файл со словами (.txt)</label>
+            <input id="wordsFile" type="file" accept=".txt,text/plain">
+            <button id="uploadWords" class="primary" type="button" style="margin-top:14px">Загрузить слова</button>
+            <p id="uploadStatus" role="status" aria-live="polite" style="margin-top:12px">Пример: привет, мир, дом, hello, world</p>
+          </div>
         </div>
       </section>
       <section id="chatView" class="view">
@@ -104,6 +111,34 @@
       } finally {
         button.disabled = false;
         button.textContent = "Войти в NOVA";
+      }
+    });
+    $("uploadWords").addEventListener("click", async () => {
+      const file = $("wordsFile").files?.[0];
+      const status = $("uploadStatus");
+      const button = $("uploadWords");
+      if (!file) { status.textContent = "Сначала выбери .txt-файл."; return; }
+      if (!file.name.toLowerCase().endsWith(".txt") || file.size > 1024 * 1024) {
+        status.textContent = "Нужен TXT-файл размером не больше 1 МБ.";
+        return;
+      }
+      button.disabled = true;
+      status.textContent = "Читаю файл...";
+      try {
+        const content = await file.text();
+        const response = await fetch("/api/training/words", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ filename: file.name, content })
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Не удалось загрузить файл");
+        status.textContent = `Добавлено новых слов: ${data.inserted}. Уже было в словаре: ${data.duplicates}. Всего записей: ${data.total}.`;
+      } catch (error) {
+        status.textContent = error.message || "Ошибка загрузки. Попробуй ещё раз.";
+      } finally {
+        button.disabled = false;
       }
     });
     $("chatForm").addEventListener("submit", async (event) => {
