@@ -8,6 +8,7 @@ import { rateLimit } from "express-rate-limit";
 import { timingSafeEqual, createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import Busboy from "busboy";
 
 const required = ["DATABASE_URL", "SESSION_SECRET", "AI_PASSWORD"];
 for (const key of required) {
@@ -41,7 +42,7 @@ app.use(helmet({
     }
   }
 }));
-app.use(express.json({ limit: "105mb" }));
+app.use(express.json({ limit: "1mb" }));
 
 const PgStore = pgSession(session);
 app.use(session({
@@ -184,8 +185,7 @@ app.post("/api/training/word", requireAuth, async (req, res, next) => {
     `);
     const spelling = await checkWordSpelling(word);
     if (spelling.status === "misspelled") {
-      const removed = await pool.query("DELETE FROM nova_training_words WHERE word = $1 RETURNING word", [word]);
-      return res.json({ ok: true, added: false, removed: removed.rowCount > 0, spelling: "incorrect", message: removed.rowCount ? "Найдена орфографическая ошибка: слово удалено из памяти." : "Найдена орфографическая ошибка: слово не добавлено." });
+      return res.json({ ok: false, added: false, spelling: "incorrect", message: "Проверка отметила возможную опечатку. Слово не добавлено; существующие записи не удаляются." });
     }
     const result = await pool.query(
       "INSERT INTO nova_training_words (word, source_filename) VALUES ($1, $2) ON CONFLICT (word) DO NOTHING RETURNING word",
@@ -198,17 +198,72 @@ app.post("/api/training/word", requireAuth, async (req, res, next) => {
   }
 });
 
+async function parseWordUpload(req) {
+  return new Promise((resolve, reject) => {
+    let filename = "upload.txt";
+    let fileFound = false;
+    let byteCount = 0;
+    let invalidReason = "";
+    let remainder = "";
+    const words = new Set();
+    let parser;
+    try {
+      parser = Busboy({
+        headers: req.headers,
+        limits: { fileSize: 100 * 1024 * 1024, files: 1, fields: 4, parts: 5 }
+      });
+    } catch {
+      reject(Object.assign(new Error("Ожидается multipart-загрузка TXT-файла."), { status: 400 }));
+      return;
+    }
+
+    const addToken = (token) => {
+      const word = token.trim().toLocaleLowerCase("ru");
+      if (!word) return;
+      if (word.length > 100) {
+        invalidReason = "Отдельное слово не должно превышать 100 символов.";
+        return;
+      }
+      words.add(word);
+      if (words.size > 10_000) invalidReason = "Допускается не более 10 000 уникальных слов за один файл.";
+    };
+
+    parser.on("file", (field, stream, info) => {
+      if (field !== "file" || fileFound) {
+        invalidReason = "Отправь один файл в поле file.";
+        stream.resume();
+        return;
+      }
+      fileFound = true;
+      filename = String(info.filename || "upload.txt").slice(0, 180);
+      if (!filename.toLowerCase().endsWith(".txt")) invalidReason = "Поддерживаются только TXT-файлы.";
+      stream.on("data", (chunk) => {
+        byteCount += chunk.length;
+        remainder += chunk.toString("utf8");
+        const parts = remainder.split(",");
+        remainder = parts.pop() ?? "";
+        for (const part of parts) addToken(part);
+      });
+      stream.on("limit", () => { invalidReason = "Файл слишком большой (максимум 100 МБ)."; });
+      stream.on("end", () => addToken(remainder));
+    });
+    parser.on("filesLimit", () => { invalidReason = "Можно загрузить только один файл за раз."; });
+    parser.on("error", reject);
+    parser.on("close", () => {
+      if (!fileFound) return reject(Object.assign(new Error("Файл не найден в запросе."), { status: 400 }));
+      if (byteCount > 100 * 1024 * 1024) invalidReason = "Файл слишком большой (максимум 100 МБ).";
+      if (invalidReason) return reject(Object.assign(new Error(invalidReason), { status: 400 }));
+      resolve({ filename, words: [...words], byteCount });
+    });
+    req.pipe(parser);
+  });
+}
+
 app.post("/api/training/words", requireAuth, async (req, res, next) => {
   try {
-    const { filename, content } = req.body ?? {};
-    if (typeof content !== "string" || Buffer.byteLength(content, "utf8") > 100 * 1024 * 1024) {
-      return res.status(400).json({ error: "Файл пустой или слишком большой (максимум 100 МБ)." });
-    }
-    const words = [...new Set(content.split(",").map((item) => item.trim().toLocaleLowerCase("ru")).filter(Boolean))];
+    const { filename, words } = await parseWordUpload(req);
     if (words.length === 0) return res.status(400).json({ error: "В файле не найдено слов, разделённых запятыми." });
-    if (words.length > 10_000 || words.some((word) => word.length > 100)) {
-      return res.status(400).json({ error: "Допускается до 10 000 слов за один файл; отдельное слово — до 100 символов." });
-    }
+
     await pool.query(`
       CREATE TABLE IF NOT EXISTS nova_training_words (
         word TEXT PRIMARY KEY,
@@ -216,26 +271,27 @@ app.post("/api/training/words", requireAuth, async (req, res, next) => {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `);
+
+    // Avoid thousands of external requests on a large upload. Check a bounded
+    // sample; all remaining terms are retained as unverified, never discarded.
     const checked = [];
-    for (let i = 0; i < words.length; i += 20) {
-      const batch = words.slice(i, i + 20);
+    const checkLimit = Math.min(words.length, 200);
+    for (let i = 0; i < checkLimit; i += 20) {
+      const batch = words.slice(i, Math.min(i + 20, checkLimit));
       const results = await Promise.all(batch.map(async word => ({ word, result: await checkWordSpelling(word) })));
       checked.push(...results);
     }
-    const invalid = checked.filter(item => item.result.status === "misspelled").map(item => item.word);
+    const flagged = new Set(checked.filter(item => item.result.status === "misspelled").map(item => item.word));
     const uncertain = checked.filter(item => item.result.status === "unknown").map(item => item.word);
-    if (invalid.length) {
-      await pool.query("DELETE FROM nova_training_words WHERE word = ANY($1::text[])", [invalid]);
-    }
-    const valid = checked.filter(item => item.result.status !== "misspelled").map(item => item.word);
+    const valid = words.filter(word => !flagged.has(word));
     let insertedCount = 0;
     for (let i = 0; i < valid.length; i += 200) {
       const batch = valid.slice(i, i + 200);
       const values = [];
       const params = [];
       batch.forEach((word, index) => {
-        params.push(word, typeof filename === "string" ? filename.slice(0, 180) : "upload.txt");
-        values.push(`(${index * 2 + 1}, ${index * 2 + 2})`);
+        params.push(word, filename);
+        values.push(`($${index * 2 + 1}, $${index * 2 + 2})`);
       });
       const inserted = await pool.query(
         `INSERT INTO nova_training_words (word, source_filename) VALUES ${values.join(", ")} ON CONFLICT (word) DO NOTHING RETURNING word`,
@@ -249,12 +305,14 @@ app.post("/api/training/words", requireAuth, async (req, res, next) => {
       received: words.length,
       inserted: insertedCount,
       duplicates: valid.length - insertedCount,
-      removedOrRejectedAsMisspelled: invalid.length,
+      flaggedNotAdded: flagged.size,
+      checked: checked.length,
+      uncheckedKept: words.length - checked.length,
       uncertainKept: uncertain.length,
-      uncertainWords: uncertain,
       total: count.rows[0].total
     });
   } catch (error) {
+    if (error.status) return res.status(error.status).json({ error: error.message });
     next(error);
   }
 });
