@@ -41,7 +41,7 @@ app.use(helmet({
     }
   }
 }));
-app.use(express.json({ limit: "64kb" }));
+app.use(express.json({ limit: "1mb" }));
 
 const PgStore = pgSession(session);
 app.use(session({
@@ -120,6 +120,47 @@ app.post("/api/auth/logout", requireAuth, (req, res, next) => {
 
 app.get("/api/status", requireAuth, (_req, res) => {
   res.json({ name: "NOVA AI", status: "interface-ready", model: "not-connected" });
+});
+
+app.post("/api/training/words", requireAuth, async (req, res, next) => {
+  try {
+    const { filename, content } = req.body ?? {};
+    if (typeof content !== "string" || content.length > 900_000) {
+      return res.status(400).json({ error: "Файл пустой или слишком большой (максимум 1 МБ)." });
+    }
+    const words = [...new Set(content.split(",").map((item) => item.trim()).filter(Boolean))];
+    if (words.length === 0) return res.status(400).json({ error: "В файле не найдено слов, разделённых запятыми." });
+    if (words.length > 10_000 || words.some((word) => word.length > 100)) {
+      return res.status(400).json({ error: "Слишком много элементов или отдельное слово длиннее 100 символов." });
+    }
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS nova_training_words (
+        word TEXT PRIMARY KEY,
+        source_filename TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    const values = [];
+    const params = [];
+    words.forEach((word, index) => {
+      params.push(word, typeof filename === "string" ? filename.slice(0, 180) : "upload.txt");
+      values.push(`(${index * 2 + 1}, ${index * 2 + 2})`);
+    });
+    const inserted = await pool.query(
+      `INSERT INTO nova_training_words (word, source_filename) VALUES ${values.join(", ")} ON CONFLICT (word) DO NOTHING RETURNING word`,
+      params
+    );
+    const count = await pool.query("SELECT COUNT(*)::int AS total FROM nova_training_words");
+    res.json({
+      ok: true,
+      received: words.length,
+      inserted: inserted.rowCount,
+      duplicates: words.length - inserted.rowCount,
+      total: count.rows[0].total
+    });
+  } catch (error) {
+    next(error);
+  }
 });
 
 app.post("/api/chat", requireAuth, (_req, res) => {
