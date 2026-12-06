@@ -288,9 +288,9 @@ app.post("/api/training/words", requireAuth, async (req, res, next) => {
     // Avoid thousands of external requests on a large upload. Check a bounded
     // sample; all remaining terms are retained as unverified, never discarded.
     const checked = [];
-    const checkLimit = Math.min(words.length, 200);
-    for (let i = 0; i < checkLimit; i += 20) {
-      const batch = words.slice(i, Math.min(i + 20, checkLimit));
+    const checkLimit = Math.min(words.length, 50);
+    for (let i = 0; i < checkLimit; i += 10) {
+      const batch = words.slice(i, Math.min(i + 10, checkLimit));
       const results = await Promise.all(batch.map(async word => ({ word, result: await checkWordSpelling(word) })));
       checked.push(...results);
     }
