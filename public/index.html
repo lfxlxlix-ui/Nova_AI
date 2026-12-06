@@ -59,8 +59,8 @@
       </section>
       <section id="chatView" class="view">
         <div class="eyebrow">NOVA / CHAT</div><h1>Чат с NOVA.</h1>
-        <p class="sub">Задавай правила для NOVA сообщением, которое начинается с ¡правило¡. Обычный диалог подключим вместе с языковой моделью.</p>
-        <div class="chat-box"><div id="chatLog" class="chat-log">Чтобы добавить правило, напиши, например: ¡правило¡ После точки предложение начинается с заглавной буквы.</div><form id="chatForm" class="chat-row"><input id="chatInput" placeholder="¡правило¡ Текст твоего правила..." autocomplete="off"><button class="primary" type="submit">Отправить</button></form></div>
+        <p class="sub">Общайся с NOVA, задавай системные правила через ¡правило¡ и продолжай прошлые диалоги.</p>
+        <div class="chat-box"><div id="chatLog" class="chat-log" aria-live="polite">NOVA готова к диалогу. Чтобы добавить правило, начни сообщение с ¡правило¡.</div><form id="chatForm" class="chat-row"><input id="chatInput" placeholder="Напиши сообщение NOVA..." autocomplete="off"><button class="primary" type="submit">Отправить</button></form></div>
       </section>
     </main>
   </div>
@@ -177,29 +177,54 @@
         button.disabled = false;
       }
     });
+    let conversationId = localStorage.getItem("novaConversationId") || "";
+    function addBubble(role, content) {
+      const bubble = document.createElement("div");
+      bubble.className = "bubble" + (role === "user" ? " user" : "");
+      bubble.textContent = content;
+      $("chatLog").appendChild(bubble);
+      $("chatLog").scrollTop = $("chatLog").scrollHeight;
+    }
+    async function loadChatHistory() {
+      if (!conversationId) return;
+      try {
+        const response = await fetch("/api/chat/history?conversationId=" + encodeURIComponent(conversationId), { credentials: "same-origin" });
+        if (!response.ok) return;
+        const data = await response.json();
+        $("chatLog").textContent = "";
+        for (const item of data.messages || []) addBubble(item.role, item.content);
+      } catch {}
+    }
     $("chatForm").addEventListener("submit", async (event) => {
       event.preventDefault();
       const input = $("chatInput");
       const value = input.value.trim();
       if (!value) return;
-      const log = $("chatLog");
       const button = $("chatForm").querySelector("button");
       button.disabled = true;
+      input.disabled = true;
+      addBubble("user", value);
+      input.value = "";
       try {
         const response = await fetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "same-origin",
-          body: JSON.stringify({ message: value })
+          body: JSON.stringify({ message: value, conversationId: conversationId || undefined })
         });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Не удалось отправить сообщение");
-        log.textContent = data.reply || "Сохранено.";
-        input.value = "";
+        if (data.conversationId) {
+          conversationId = data.conversationId;
+          localStorage.setItem("novaConversationId", conversationId);
+        }
+        addBubble("assistant", data.reply || "Сохранено.");
       } catch (error) {
-        log.textContent = error.message || "Ошибка соединения.";
+        addBubble("assistant", error.message || "Ошибка соединения.");
       } finally {
         button.disabled = false;
+        input.disabled = false;
+        input.focus();
       }
     });
     showView("chat");
