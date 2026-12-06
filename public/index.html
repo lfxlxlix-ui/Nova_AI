@@ -50,7 +50,7 @@
             <p id="manualWordStatus" role="status" aria-live="polite" style="margin-top:10px">NOVA проверит, есть ли слово в памяти.</p>
           </div>
           <div style="margin-top:22px">
-            <label for="wordsFile">Файл со словами (.txt)</label>
+            <label for="wordsFile">Файл со словами (.txt, до 100 МБ)</label>
             <input id="wordsFile" type="file" accept=".txt,text/plain">
             <button id="uploadWords" class="primary" type="button" style="margin-top:14px">Загрузить слова</button>
             <p id="uploadStatus" role="status" aria-live="polite" style="margin-top:12px">Пример: привет, мир, дом, hello, world</p>
@@ -165,8 +165,8 @@
       const status = $("uploadStatus");
       const button = $("uploadWords");
       if (!file) { status.textContent = "Сначала выбери .txt-файл."; return; }
-      if (!file.name.toLowerCase().endsWith(".txt") || file.size > 1024 * 1024) {
-        status.textContent = "Нужен TXT-файл размером не больше 1 МБ.";
+      if (!file.name.toLowerCase().endsWith(".txt") || file.size > 100 * 1024 * 1024) {
+        status.textContent = "Нужен TXT-файл размером не больше 100 МБ.";
         return;
       }
       button.disabled = true;
