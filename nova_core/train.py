@@ -116,6 +116,16 @@ def main():
             raise SystemExit(f"Cannot resume: checkpoint not found at {checkpoint}")
         state = torch.load(checkpoint, map_location=device, weights_only=False)
         config = state["config"]
+        requested_config = {
+            "width": args.width, "layers": args.layers, "heads": args.heads,
+            "context_length": args.context, "vocab_size": tokenizer.vocab_size
+        }
+        mismatches = [key for key, value in requested_config.items() if config.get(key) != value]
+        if mismatches:
+            raise SystemExit(
+                "Resume architecture mismatch for " + ", ".join(mismatches)
+                + ". Pass the same --width, --layers, --heads and --context values used by the original run."
+            )
         model = NOVACore(**config).to(device)
         model.load_state_dict(state["model_state"])
         optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
@@ -123,6 +133,12 @@ def main():
             optimizer.load_state_dict(state["optimizer_state"])
         start_step = int(state.get("training_steps", 0))
         best_val = float(state.get("best_validation_loss", float("inf")))
+        if "python_rng_state" in state:
+            random.setstate(state["python_rng_state"])
+        if "torch_rng_state" in state:
+            torch.set_rng_state(state["torch_rng_state"].cpu())
+        if device.type == "cuda" and state.get("cuda_rng_state") is not None:
+            torch.cuda.set_rng_state_all(state["cuda_rng_state"])
         print(f"Resuming from step {start_step}")
     else:
         model = NOVACore(width=args.width, layers=args.layers, heads=args.heads,
