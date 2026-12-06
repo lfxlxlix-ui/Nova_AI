@@ -6,12 +6,18 @@ on:
       - "nova_core/**"
       - "tests/**"
       - "requirements-core.txt"
+      - "src/**"
+      - "public/**"
+      - "package.json"
       - ".github/workflows/nova-core-tests.yml"
   pull_request:
     paths:
       - "nova_core/**"
       - "tests/**"
       - "requirements-core.txt"
+      - "src/**"
+      - "public/**"
+      - "package.json"
       - ".github/workflows/nova-core-tests.yml"
 
 jobs:
@@ -20,6 +26,23 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check backend JavaScript syntax
+        run: node --check src/server.js
+      - name: Check browser JavaScript syntax
+        run: |
+          python - <<'PY'
+          import re
+          from pathlib import Path
+          html = Path("public/index.html").read_text(encoding="utf-8")
+          scripts = re.findall(r"<script>(.*?)</script>", html, re.S)
+          if len(scripts) != 1:
+              raise SystemExit(f"Expected one inline script, found {len(scripts)}")
+          Path("/tmp/nova-inline.js").write_text(scripts[0], encoding="utf-8")
+          PY
+          node --check /tmp/nova-inline.js
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
