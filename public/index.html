@@ -112,6 +112,7 @@
         const data = await response.json();
         loginWrap.classList.toggle("hidden", data.authenticated === true);
         $("statusText").textContent = data.authenticated ? "Доступ разрешён" : "Требуется пароль";
+        if (data.authenticated) loadChatHistory();
       } catch {
         $("statusText").textContent = "Нет соединения";
       }
@@ -134,6 +135,7 @@
         $("password").value = "";
         loginWrap.classList.add("hidden");
         $("statusText").textContent = "Доступ разрешён";
+        loadChatHistory();
       } catch (error) {
         $("loginError").textContent = error.message || "Ошибка соединения";
       } finally {
