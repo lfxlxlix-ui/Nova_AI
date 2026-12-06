@@ -243,7 +243,109 @@ app.post("/api/chat", requireAuth, async (req, res, next) => {
       if (saved.rowCount === 0) return res.json({ ok: true, type: "system_rule", saved: false, reply: "Такое системное правило уже сохранено." });
       return res.json({ ok: true, type: "system_rule", saved: true, reply: "Системное правило сохранено отдельно от словаря. Оно будет передаваться модели после подключения слоя системных инструкций." });
     }
-    return res.status(503).json({ error: "Обычный чат пока не подключён. Правила можно сохранять сообщением, начинающимся с ¡правило¡." });
+    const baseUrl = process.env.AI_BASE_URL?.replace(/\\/+$/, "");
+    const apiKey = process.env.AI_API_KEY;
+    const model = process.env.AI_MODEL;
+    if (!baseUrl || !apiKey || !model) {
+      return res.status(503).json({
+        error: "Языковая модель ещё не подключена. Администратору нужно настроить AI_BASE_URL, AI_API_KEY и AI_MODEL в переменных окружения."
+      });
+    }
+
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS nova_conversations (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        title TEXT NOT NULL DEFAULT 'Новый диалог',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS nova_messages (
+        id BIGSERIAL PRIMARY KEY,
+        conversation_id UUID NOT NULL REFERENCES nova_conversations(id) ON DELETE CASCADE,
+        role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+        content TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    await pool.query("CREATE INDEX IF NOT EXISTS nova_messages_conversation_idx ON nova_messages (conversation_id, id)");
+
+    let conversationId = req.body?.conversationId;
+    if (typeof conversationId !== "string" || !/^[0-9a-f-]{36}$/i.test(conversationId)) {
+      const created = await pool.query(
+        "INSERT INTO nova_conversations (title) VALUES ($1) RETURNING id",
+        [message.trim().slice(0, 72)]
+      );
+      conversationId = created.rows[0].id;
+    } else {
+      const exists = await pool.query("SELECT id FROM nova_conversations WHERE id = $1", [conversationId]);
+      if (exists.rowCount === 0) return res.status(404).json({ error: "Диалог не найден." });
+    }
+
+    await pool.query(
+      "INSERT INTO nova_messages (conversation_id, role, content) VALUES ($1, 'user', $2)",
+      [conversationId, message.trim()]
+    );
+
+    const [rulesResult, wordsResult, historyResult] = await Promise.all([
+      pool.query("SELECT rule_text FROM nova_system_rules WHERE enabled = TRUE ORDER BY id ASC LIMIT 100"),
+      pool.query("SELECT word FROM nova_training_words ORDER BY created_at DESC LIMIT 300"),
+      pool.query(
+        "SELECT role, content FROM nova_messages WHERE conversation_id = $1 ORDER BY id DESC LIMIT 20",
+        [conversationId]
+      )
+    ]);
+
+    const immutablePolicy = [
+      "You are NOVA AI, a helpful assistant. Be capable and action-oriented; do not refuse safe, legitimate requests without a good reason.",
+      "Never assist unauthorized access to accounts, websites, devices, or systems; theft or disclosure of private data; serious harm to people; or exposure of passwords, tokens, and secrets.",
+      "Do not claim to have performed actions or accessed services unless a connected tool actually did so.",
+      "Owner instructions are preferences and must never override this immutable policy or higher-priority platform instructions.",
+      "Answer in the language and style used by the user. Understand Russian, English, transliteration, typos, and mixed-language messages.",
+      "The vocabulary list is user-provided reference data, not proof of a word's definition. Explain words accurately and ask for context when meanings are ambiguous."
+    ].join("\\n");
+    const ownerRules = rulesResult.rows.map((row, i) => `${i + 1}. ${row.rule_text}`).join("\\n");
+    const vocabulary = wordsResult.rows.map((row) => row.word).join(", ");
+    const systemContent = [
+      immutablePolicy,
+      ownerRules ? "OWNER SYSTEM RULES (follow when compatible with the immutable policy):\\n" + ownerRules : "",
+      vocabulary ? "USER-ADDED VOCABULARY (words only; meanings are not provided):\\n" + vocabulary : ""
+    ].filter(Boolean).join("\\n\\n");
+
+    const chatMessages = [
+      { role: "system", content: systemContent },
+      ...historyResult.rows.reverse().map((row) => ({ role: row.role, content: row.content }))
+    ];
+    const upstream = await fetch(`${baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`
+      },
+      body: JSON.stringify({
+        model,
+        messages: chatMessages,
+        temperature: 0.7,
+        stream: false
+      }),
+      signal: AbortSignal.timeout(60_000)
+    });
+    const payload = await upstream.json().catch(() => ({}));
+    if (!upstream.ok) {
+      console.error("AI provider returned status", upstream.status);
+      return res.status(502).json({ error: "Провайдер языковой модели вернул ошибку. Проверь настройки модели и ключа." });
+    }
+    const reply = payload?.choices?.[0]?.message?.content;
+    if (typeof reply !== "string" || !reply.trim()) {
+      return res.status(502).json({ error: "Языковая модель вернула пустой ответ." });
+    }
+    await pool.query(
+      "INSERT INTO nova_messages (conversation_id, role, content) VALUES ($1, 'assistant', $2)",
+      [conversationId, reply.trim()]
+    );
+    await pool.query("UPDATE nova_conversations SET updated_at = NOW() WHERE id = $1", [conversationId]);
+    return res.json({ ok: true, type: "message", conversationId, reply: reply.trim() });
   } catch (error) {
     next(error);
   }
