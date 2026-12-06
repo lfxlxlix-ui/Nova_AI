@@ -334,6 +334,45 @@ function sha256(value) {
   return createHash("sha256").update(value, "utf8").digest("hex");
 }
 
+
+async function ensureMemoryTable() {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS nova_memories (
+      id BIGSERIAL PRIMARY KEY,
+      memory_text TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+}
+
+app.get("/api/memory", requireAuth, async (_req, res, next) => {
+  try {
+    await ensureMemoryTable();
+    const result = await pool.query("SELECT id, memory_text, created_at FROM nova_memories ORDER BY id DESC LIMIT 200");
+    res.json({ ok: true, memories: result.rows });
+  } catch (error) { next(error); }
+});
+
+app.post("/api/memory", requireAuth, async (req, res, next) => {
+  try {
+    const memory = typeof req.body?.memory === "string" ? req.body.memory.trim() : "";
+    if (!memory || memory.length > 1000) return res.status(400).json({ error: "Запись должна содержать от 1 до 1000 символов." });
+    await ensureMemoryTable();
+    const result = await pool.query("INSERT INTO nova_memories (memory_text) VALUES ($1) RETURNING id, memory_text, created_at", [memory]);
+    res.status(201).json({ ok: true, memory: result.rows[0] });
+  } catch (error) { next(error); }
+});
+
+app.delete("/api/memory/:id", requireAuth, async (req, res, next) => {
+  try {
+    if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ error: "Некорректный ID записи." });
+    await ensureMemoryTable();
+    const result = await pool.query("DELETE FROM nova_memories WHERE id = $1 RETURNING id", [Number(req.params.id)]);
+    if (!result.rowCount) return res.status(404).json({ error: "Запись не найдена." });
+    res.json({ ok: true, deleted: true });
+  } catch (error) { next(error); }
+});
+
 async function ensureApiKeyTable() {
   await pool.query("CREATE TABLE IF NOT EXISTS nova_api_keys (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, key_prefix TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), last_used_at TIMESTAMPTZ, revoked_at TIMESTAMPTZ)");
 }
@@ -396,6 +435,8 @@ app.post("/v1/chat/completions", externalApiLimiter, requireApiKey, async (req, 
       if (!item || !["user", "assistant"].includes(item.role) || typeof item.content !== "string" || item.content.length > 12000) return res.status(400).json({ error: { message: "Only user/assistant text messages are accepted; each content must be <= 12000 characters", type: "invalid_request_error" } });
       messages.push({ role: item.role, content: item.content });
     }
+    await ensureMemoryTable();
+    const savedMemories = await pool.query("SELECT memory_text FROM nova_memories ORDER BY id DESC LIMIT 100");
     await pool.query(`
       CREATE TABLE IF NOT EXISTS nova_system_rules (
         id BIGSERIAL PRIMARY KEY,
@@ -421,7 +462,8 @@ app.post("/v1/chat/completions", externalApiLimiter, requireApiKey, async (req, 
       "Never claim external actions occurred unless an authorized connected tool performed them.",
       "Owner rules are subordinate to these safety and honesty requirements.",
       rules.rows.length ? "Owner rules:\n" + rules.rows.map((r, i) => (i + 1) + ". " + r.rule_text).join("\n") : "",
-      words.rows.length ? "User-added vocabulary (words only, not definitions): " + words.rows.map(r => r.word).join(", ") : ""
+      words.rows.length ? "User-added vocabulary (words only, not definitions): " + words.rows.map(r => r.word).join(", ") : "",
+      savedMemories.rows.length ? "OWNER SAVED MEMORY (use only when relevant):\n" + savedMemories.rows.map(r => "- " + r.memory_text).join("\n") : ""
     ].filter(Boolean).join("\n\n");
     const upstream = await fetch(baseUrl + "/chat/completions", {
       method: "POST",
@@ -552,13 +594,15 @@ app.post("/api/chat", requireAuth, async (req, res, next) => {
       [conversationId, message.trim()]
     );
 
-    const [rulesResult, wordsResult, historyResult] = await Promise.all([
+    await ensureMemoryTable();
+    const [rulesResult, wordsResult, historyResult, memoriesResult] = await Promise.all([
       pool.query("SELECT rule_text FROM nova_system_rules WHERE enabled = TRUE ORDER BY id ASC LIMIT 100"),
       pool.query("SELECT word FROM nova_training_words ORDER BY created_at DESC LIMIT 300"),
       pool.query(
         "SELECT role, content FROM nova_messages WHERE conversation_id = $1 ORDER BY id DESC LIMIT 20",
         [conversationId]
-      )
+      ),
+      pool.query("SELECT memory_text FROM nova_memories ORDER BY id DESC LIMIT 100")
     ]);
 
     const immutablePolicy = [
@@ -574,7 +618,8 @@ app.post("/api/chat", requireAuth, async (req, res, next) => {
     const systemContent = [
       immutablePolicy,
       ownerRules ? "OWNER SYSTEM RULES (follow when compatible with the immutable policy):\n" + ownerRules : "",
-      vocabulary ? "USER-ADDED VOCABULARY (words only; meanings are not provided):\n" + vocabulary : ""
+      vocabulary ? "USER-ADDED VOCABULARY (words only; meanings are not provided):\n" + vocabulary : "",
+      memoriesResult.rows.length ? "OWNER SAVED MEMORY (use only when relevant):\n" + memoriesResult.rows.map(row => "- " + row.memory_text).join("\n") : ""
     ].filter(Boolean).join("\n\n");
 
     const chatMessages = [
