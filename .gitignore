@@ -6,3 +6,9 @@ dist/
 coverage/
 .DS_Store
 *.log
+
+# Local model data and private training artifacts
+data/corpus/*.txt
+data/evaluation/*.txt
+checkpoints/*.pt
+checkpoints/*.json
