@@ -122,6 +122,52 @@ app.get("/api/status", requireAuth, (_req, res) => {
   res.json({ name: "NOVA AI", status: "interface-ready", model: "not-connected" });
 });
 
+
+async function wikipediaHasExactEntry(word) {
+  const endpoints = ["https://ru.wikipedia.org/w/api.php", "https://en.wikipedia.org/w/api.php"];
+  for (const endpoint of endpoints) {
+    try {
+      const url = new URL(endpoint);
+      url.search = new URLSearchParams({
+        action: "query", list: "search", srsearch: word, srwhat: "title",
+        srlimit: "8", format: "json", origin: "*"
+      }).toString();
+      const response = await fetch(url, { signal: AbortSignal.timeout(7000) });
+      if (!response.ok) continue;
+      const data = await response.json();
+      const exact = (data?.query?.search || []).some(
+        item => String(item.title || "").trim().toLocaleLowerCase() === word.toLocaleLowerCase()
+      );
+      if (exact) return true;
+    } catch { /* Continue with the other Wikipedia edition. */ }
+  }
+  return false;
+}
+
+async function checkWordSpelling(word) {
+  try {
+    const body = new URLSearchParams({ language: "auto", text: word });
+    const response = await fetch("https://api.languagetool.org/v2/check", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body,
+      signal: AbortSignal.timeout(8000)
+    });
+    if (!response.ok) return { status: "unknown", reason: "spellcheck_unavailable" };
+    const data = await response.json();
+    const misspelling = (data?.matches || []).some(match =>
+      match?.rule?.issueType === "misspelling" || match?.rule?.category?.id === "TYPOS"
+    );
+    if (!misspelling) return { status: "accepted" };
+
+    // A real Wikipedia title can be a proper name or a valid rare term.
+    if (await wikipediaHasExactEntry(word)) return { status: "accepted", reason: "wikipedia_entry" };
+    return { status: "misspelled", reason: "spellchecker_flagged" };
+  } catch {
+    return { status: "unknown", reason: "spellcheck_unavailable" };
+  }
+}
+
 app.post("/api/training/word", requireAuth, async (req, res, next) => {
   try {
     const rawWord = req.body?.word;
@@ -136,6 +182,11 @@ app.post("/api/training/word", requireAuth, async (req, res, next) => {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `);
+    const spelling = await checkWordSpelling(word);
+    if (spelling.status === "misspelled") {
+      const removed = await pool.query("DELETE FROM nova_training_words WHERE word = $1 RETURNING word", [word]);
+      return res.json({ ok: true, added: false, removed: removed.rowCount > 0, spelling: "incorrect", message: removed.rowCount ? "Найдена орфографическая ошибка: слово удалено из памяти." : "Найдена орфографическая ошибка: слово не добавлено." });
+    }
     const result = await pool.query(
       "INSERT INTO nova_training_words (word, source_filename) VALUES ($1, $2) ON CONFLICT (word) DO NOTHING RETURNING word",
       [word, "manual"]
@@ -155,8 +206,8 @@ app.post("/api/training/words", requireAuth, async (req, res, next) => {
     }
     const words = [...new Set(content.split(",").map((item) => item.trim().toLocaleLowerCase("ru")).filter(Boolean))];
     if (words.length === 0) return res.status(400).json({ error: "В файле не найдено слов, разделённых запятыми." });
-    if (words.length > 10_000 || words.some((word) => word.length > 100)) {
-      return res.status(400).json({ error: "Слишком много элементов или отдельное слово длиннее 100 символов." });
+    if (words.length > 300 || words.some((word) => word.length > 100)) {
+      return res.status(400).json({ error: "Для онлайн-проверки допускается до 300 слов за один файл; отдельное слово — до 100 символов." });
     }
     await pool.query(`
       CREATE TABLE IF NOT EXISTS nova_training_words (
@@ -165,22 +216,42 @@ app.post("/api/training/words", requireAuth, async (req, res, next) => {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `);
-    const values = [];
-    const params = [];
-    words.forEach((word, index) => {
-      params.push(word, typeof filename === "string" ? filename.slice(0, 180) : "upload.txt");
-      values.push(`(${index * 2 + 1}, ${index * 2 + 2})`);
-    });
-    const inserted = await pool.query(
-      `INSERT INTO nova_training_words (word, source_filename) VALUES ${values.join(", ")} ON CONFLICT (word) DO NOTHING RETURNING word`,
-      params
-    );
+    const checked = [];
+    for (let i = 0; i < words.length; i += 5) {
+      const batch = words.slice(i, i + 5);
+      const results = await Promise.all(batch.map(async word => ({ word, result: await checkWordSpelling(word) })));
+      checked.push(...results);
+    }
+    const invalid = checked.filter(item => item.result.status === "misspelled").map(item => item.word);
+    const uncertain = checked.filter(item => item.result.status === "unknown").map(item => item.word);
+    if (invalid.length) {
+      await pool.query("DELETE FROM nova_training_words WHERE word = ANY($1::text[])", [invalid]);
+    }
+    const valid = checked.filter(item => item.result.status !== "misspelled").map(item => item.word);
+    let insertedCount = 0;
+    for (let i = 0; i < valid.length; i += 200) {
+      const batch = valid.slice(i, i + 200);
+      const values = [];
+      const params = [];
+      batch.forEach((word, index) => {
+        params.push(word, typeof filename === "string" ? filename.slice(0, 180) : "upload.txt");
+        values.push(`(${index * 2 + 1}, ${index * 2 + 2})`);
+      });
+      const inserted = await pool.query(
+        `INSERT INTO nova_training_words (word, source_filename) VALUES ${values.join(", ")} ON CONFLICT (word) DO NOTHING RETURNING word`,
+        params
+      );
+      insertedCount += inserted.rowCount;
+    }
     const count = await pool.query("SELECT COUNT(*)::int AS total FROM nova_training_words");
     res.json({
       ok: true,
       received: words.length,
-      inserted: inserted.rowCount,
-      duplicates: words.length - inserted.rowCount,
+      inserted: insertedCount,
+      duplicates: valid.length - insertedCount,
+      removedOrRejectedAsMisspelled: invalid.length,
+      uncertainKept: uncertain.length,
+      uncertainWords: uncertain,
       total: count.rows[0].total
     });
   } catch (error) {
