@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090b14">
+  <title>NOVA AI</title>
+  <style>
+    :root{color-scheme:dark;--bg:#090b14;--panel:#111626;--line:#252d43;--text:#f4f6ff;--muted:#9ba6c2;--accent:#8b7cff;--cyan:#5be3df}
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% -15%,#29234f 0,transparent 48%),var(--bg);color:var(--text);font-family:Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif}
+    button,input{font:inherit}button{cursor:pointer}.shell{min-height:100vh;display:flex;flex-direction:column;max-width:1100px;margin:auto;padding:28px 22px 110px}
+    header{display:flex;align-items:center;justify-content:space-between;gap:16px}.brand{display:flex;align-items:center;gap:12px;font-weight:800;letter-spacing:.13em}.logo{width:42px;height:42px;border-radius:14px;display:grid;place-items:center;background:linear-gradient(135deg,var(--accent),var(--cyan));color:#090b14;font-weight:900;box-shadow:0 0 34px #8b7cff55}
+    .status{font-size:12px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:8px 12px}.status i{display:inline-block;width:7px;height:7px;background:#f5bd62;border-radius:50%;margin-right:7px}
+    main{flex:1;display:flex;align-items:center;justify-content:center;padding:50px 0}.view{width:100%;max-width:780px}.eyebrow{color:var(--cyan);font-size:12px;font-weight:700;letter-spacing:.2em;text-transform:uppercase}
+    h1{font-size:clamp(34px,7vw,62px);line-height:1.04;letter-spacing:-.05em;margin:14px 0}.sub{color:var(--muted);font-size:16px;line-height:1.7;max-width:600px}
+    .card{margin-top:30px;background:linear-gradient(145deg,#171d30dd,#101522ee);border:1px solid var(--line);border-radius:24px;padding:26px;box-shadow:0 24px 80px #0005}
+    .card h2{margin:0 0 10px;font-size:22px}.card p{color:var(--muted);line-height:1.6;margin:0}
+    .login-wrap{position:fixed;inset:0;z-index:5;display:grid;place-items:center;padding:20px;background:#050711eF;backdrop-filter:blur(16px)}.login{width:min(100%,420px);padding:30px;border:1px solid #343454;border-radius:24px;background:#111626;box-shadow:0 30px 100px #0009}.login .logo{margin-bottom:22px}
+    label{display:block;color:#c7cde0;font-size:13px;margin:20px 0 8px}input{width:100%;background:#090d18;border:1px solid #303952;border-radius:13px;padding:14px 15px;color:var(--text);outline:none}input:focus{border-color:var(--accent);box-shadow:0 0 0 3px #8b7cff22}
+    .primary{border:0;border-radius:13px;padding:14px 18px;background:linear-gradient(100deg,var(--accent),#6c9cff);color:white;font-weight:750}.login .primary{width:100%;margin-top:14px}.error{color:#ff929e;font-size:13px;min-height:20px;margin-top:12px}
+    .bottom-nav{position:fixed;z-index:3;bottom:18px;left:50%;transform:translateX(-50%);display:flex;gap:8px;padding:8px;background:#111626eF;border:1px solid #303952;border-radius:20px;box-shadow:0 12px 50px #0009;backdrop-filter:blur(18px);width:min(calc(100% - 28px),420px)}
+    .nav-btn{flex:1;border:0;border-radius:14px;padding:13px 10px;background:transparent;color:var(--muted);font-weight:700}.nav-btn.active{background:#282545;color:white;box-shadow:inset 0 0 0 1px #665bc0}
+    .chat-box{margin-top:24px;border:1px solid var(--line);border-radius:18px;background:#090d18;padding:16px}.chat-log{min-height:170px;max-height:360px;overflow:auto;color:var(--muted);line-height:1.6}.chat-row{display:flex;gap:10px;margin-top:14px}.chat-row input{flex:1;min-width:0}.chat-row button{white-space:nowrap}
+    .bubble{padding:10px 13px;border-radius:14px;background:#1a2033;margin:8px 0;color:var(--text);max-width:90%;white-space:pre-wrap;overflow-wrap:anywhere}.bubble.user{margin-left:auto;background:#292448}.muted{color:var(--muted)}
+    .hidden{display:none!important}.feature{display:flex;gap:14px;align-items:flex-start;margin-top:20px}.dot{width:9px;height:9px;flex:none;margin-top:7px;border-radius:50%;background:var(--cyan);box-shadow:0 0 14px var(--cyan)}
+    @media(max-width:600px){.shell{padding:20px 16px 105px}main{padding:34px 0}.card{padding:21px}.chat-row{flex-direction:column}.chat-row button{width:100%}}
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header><div class="brand"><div class="logo">N</div><span>NOVA AI</span></div><div class="status"><i></i><span id="statusText">Инициализация</span></div></header>
+    <main>
+      <section id="trainingView" class="view">
+        <div class="eyebrow">NOVA / DEVELOPMENT</div>
+        <h1>Создаём свой<br>искусственный интеллект.</h1>
+        <p class="sub">Собственная модель, которая будет понимать русский, английский, транслит, опечатки и смешанные сообщения.</p>
+        <div class="card">
+          <h2>Обучение NOVA</h2>
+          <p>Рабочее пространство для будущего обучения модели. Сейчас подготавливаем архитектуру и наборы данных.</p>
+          <div class="feature"><span class="dot"></span><p><strong>Языки:</strong> русский и English</p></div>
+          <div class="feature"><span class="dot"></span><p><strong>Понимание:</strong> транслит, опечатки и смешанная речь</p></div>
+          <div class="feature"><span class="dot"></span><p><strong>Статус:</strong> подготовка обучающей системы</p></div>
+        </div>
+      </section>
+      <section id="chatView" class="view hidden">
+        <div class="eyebrow">NOVA / CHAT</div><h1>Чат с NOVA.</h1>
+        <p class="sub">Интерфейс чата готовится. Собственная языковая модель пока не подключена, поэтому отправка сообщений временно отключена.</p>
+        <div class="chat-box"><div id="chatLog" class="chat-log">Когда модель будет готова, здесь появится диалог с NOVA.</div><form id="chatForm" class="chat-row"><input id="chatInput" placeholder="Напиши сообщение..." autocomplete="off" disabled><button class="primary" disabled>Отправить</button></form></div>
+      </section>
+    </main>
+  </div>
+  <nav class="bottom-nav" aria-label="Основная навигация">
+    <button id="trainingTab" class="nav-btn active" type="button">✦ Обучение</button>
+    <button id="chatTab" class="nav-btn" type="button">◉ Чат</button>
+  </nav>
+  <div id="loginWrap" class="login-wrap">
+    <form id="loginForm" class="login">
+      <div class="logo">N</div><div class="eyebrow">PRIVATE ACCESS</div><h2>Добро пожаловать в NOVA</h2><p class="muted">Введите личный пароль, чтобы открыть рабочее пространство.</p>
+      <label for="password">Пароль доступа</label><input id="password" type="password" autocomplete="current-password" required maxlength="1024" placeholder="Введите пароль">
+      <button class="primary" type="submit">Войти в NOVA</button><div id="loginError" class="error" role="alert"></div>
+    </form>
+  </div>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const loginWrap = $("loginWrap");
+    function showView(name) {
+      $("trainingView").classList.toggle("hidden", name !== "training");
+      $("chatView").classList.toggle("hidden", name !== "chat");
+      $("trainingTab").classList.toggle("active", name === "training");
+      $("chatTab").classList.toggle("active", name === "chat");
+    }
+    $("trainingTab").addEventListener("click", () => showView("training"));
+    $("chatTab").addEventListener("click", () => showView("chat"));
+    async function checkSession() {
+      try {
+        const response = await fetch("/api/auth/me", { credentials: "same-origin" });
+        const data = await response.json();
+        loginWrap.classList.toggle("hidden", data.authenticated === true);
+        $("statusText").textContent = data.authenticated ? "Доступ разрешён" : "Требуется пароль";
+      } catch {
+        $("statusText").textContent = "Нет соединения";
+      }
+    }
+    $("loginForm").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      $("loginError").textContent = "";
+      const button = $("loginForm").querySelector("button");
+      button.disabled = true;
+      button.textContent = "Проверка...";
+      try {
+        const response = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ password: $("password").value })
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Не удалось войти");
+        $("password").value = "";
+        loginWrap.classList.add("hidden");
+        $("statusText").textContent = "Доступ разрешён";
+      } catch (error) {
+        $("loginError").textContent = error.message || "Ошибка соединения";
+      } finally {
+        button.disabled = false;
+        button.textContent = "Войти в NOVA";
+      }
+    });
+    $("chatForm").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const value = $("chatInput").value.trim();
+      if (!value) return;
+      const response = await fetch("/api/chat", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({message:value}) });
+      const data = await response.json();
+      $("chatLog").textContent = data.error || "Пока недоступно";
+    });
+    checkSession();
+  </script>
+</body>
+</html>
