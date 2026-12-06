@@ -320,14 +320,14 @@ app.post("/api/chat", requireAuth, async (req, res, next) => {
       "Owner instructions are preferences and must never override this immutable policy or higher-priority platform instructions.",
       "Answer in the language and style used by the user. Understand Russian, English, transliteration, typos, and mixed-language messages.",
       "The vocabulary list is user-provided reference data, not proof of a word's definition. Explain words accurately and ask for context when meanings are ambiguous."
-    ].join("\\n");
-    const ownerRules = rulesResult.rows.map((row, i) => `${i + 1}. ${row.rule_text}`).join("\\n");
+    ].join("\n");
+    const ownerRules = rulesResult.rows.map((row, i) => `${i + 1}. ${row.rule_text}`).join("\n");
     const vocabulary = wordsResult.rows.map((row) => row.word).join(", ");
     const systemContent = [
       immutablePolicy,
-      ownerRules ? "OWNER SYSTEM RULES (follow when compatible with the immutable policy):\\n" + ownerRules : "",
-      vocabulary ? "USER-ADDED VOCABULARY (words only; meanings are not provided):\\n" + vocabulary : ""
-    ].filter(Boolean).join("\\n\\n");
+      ownerRules ? "OWNER SYSTEM RULES (follow when compatible with the immutable policy):\n" + ownerRules : "",
+      vocabulary ? "USER-ADDED VOCABULARY (words only; meanings are not provided):\n" + vocabulary : ""
+    ].filter(Boolean).join("\n\n");
 
     const chatMessages = [
       { role: "system", content: systemContent },
