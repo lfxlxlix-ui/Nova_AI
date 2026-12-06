@@ -217,6 +217,22 @@ app.get("/api/system-rules", requireAuth, async (_req, res, next) => {
   }
 });
 
+app.get("/api/chat/history", requireAuth, async (req, res, next) => {
+  try {
+    const conversationId = req.query.conversationId;
+    if (typeof conversationId !== "string" || !/^[0-9a-f-]{36}$/i.test(conversationId)) {
+      return res.json({ ok: true, messages: [] });
+    }
+    const result = await pool.query(
+      "SELECT id, role, content, created_at FROM nova_messages WHERE conversation_id = $1 ORDER BY id ASC LIMIT 200",
+      [conversationId]
+    );
+    res.json({ ok: true, messages: result.rows });
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.post("/api/chat", requireAuth, async (req, res, next) => {
   try {
     const message = req.body?.message;
