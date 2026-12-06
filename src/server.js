@@ -122,13 +122,38 @@ app.get("/api/status", requireAuth, (_req, res) => {
   res.json({ name: "NOVA AI", status: "interface-ready", model: "not-connected" });
 });
 
+app.post("/api/training/word", requireAuth, async (req, res, next) => {
+  try {
+    const rawWord = req.body?.word;
+    if (typeof rawWord !== "string" || !rawWord.trim() || rawWord.trim().length > 100) {
+      return res.status(400).json({ error: "Введите одно слово (до 100 символов)." });
+    }
+    const word = rawWord.trim().toLocaleLowerCase("ru");
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS nova_training_words (
+        word TEXT PRIMARY KEY,
+        source_filename TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    const result = await pool.query(
+      "INSERT INTO nova_training_words (word, source_filename) VALUES ($1, $2) ON CONFLICT (word) DO NOTHING RETURNING word",
+      [word, "manual"]
+    );
+    if (result.rowCount === 0) return res.json({ ok: true, added: false, message: "Слово уже было в памяти." });
+    return res.json({ ok: true, added: true, message: "Слово было добавлено в память." });
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.post("/api/training/words", requireAuth, async (req, res, next) => {
   try {
     const { filename, content } = req.body ?? {};
     if (typeof content !== "string" || content.length > 900_000) {
       return res.status(400).json({ error: "Файл пустой или слишком большой (максимум 1 МБ)." });
     }
-    const words = [...new Set(content.split(",").map((item) => item.trim()).filter(Boolean))];
+    const words = [...new Set(content.split(",").map((item) => item.trim().toLocaleLowerCase("ru")).filter(Boolean))];
     if (words.length === 0) return res.status(400).json({ error: "В файле не найдено слов, разделённых запятыми." });
     if (words.length > 10_000 || words.some((word) => word.length > 100)) {
       return res.status(400).json({ error: "Слишком много элементов или отдельное слово длиннее 100 символов." });
