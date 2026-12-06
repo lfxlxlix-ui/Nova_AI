@@ -5,8 +5,11 @@ import session from "express-session";
 import pgSession from "connect-pg-simple";
 import pg from "pg";
 import { rateLimit } from "express-rate-limit";
+import { timingSafeEqual, createHash } from "node:crypto";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const required = ["DATABASE_URL", "SESSION_SECRET"];
+const required = ["DATABASE_URL", "SESSION_SECRET", "AI_PASSWORD"];
 for (const key of required) {
   if (!process.env[key]) {
     console.error(`Missing required environment variable: ${key}`);
@@ -14,12 +17,11 @@ for (const key of required) {
   }
 }
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 const pool = new pg.Pool({
   connectionString: process.env.DATABASE_URL,
-  ssl: process.env.NODE_ENV === "production"
-    ? { rejectUnauthorized: true }
-    : undefined,
+  ssl: process.env.NODE_ENV === "production" ? { rejectUnauthorized: true } : undefined,
   max: 5,
   idleTimeoutMillis: 30_000,
   connectionTimeoutMillis: 5_000
@@ -27,16 +29,23 @@ const pool = new pg.Pool({
 
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
-app.use(helmet());
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+      fontSrc: ["'self'", "https://fonts.gstatic.com"],
+      scriptSrc: ["'self'", "'unsafe-inline'"],
+      imgSrc: ["'self'", "data:"],
+      connectSrc: ["'self'"]
+    }
+  }
+}));
 app.use(express.json({ limit: "64kb" }));
 
 const PgStore = pgSession(session);
 app.use(session({
-  store: new PgStore({
-    pool,
-    tableName: "user_sessions",
-    createTableIfMissing: true
-  }),
+  store: new PgStore({ pool, tableName: "user_sessions", createTableIfMissing: true }),
   name: "nova.sid",
   secret: process.env.SESSION_SECRET,
   resave: false,
@@ -44,7 +53,7 @@ app.use(session({
   cookie: {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
+    sameSite: "strict",
     maxAge: 1000 * 60 * 60 * 24 * 7
   }
 }));
@@ -56,12 +65,75 @@ app.use("/api/", rateLimit({
   legacyHeaders: false
 }));
 
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60_000,
+  limit: 8,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: { error: "Слишком много попыток. Попробуйте позже." }
+});
+
+function passwordMatches(candidate) {
+  const expected = createHash("sha256").update(process.env.AI_PASSWORD, "utf8").digest();
+  const actual = createHash("sha256").update(candidate, "utf8").digest();
+  return timingSafeEqual(expected, actual);
+}
+
+function requireAuth(req, res, next) {
+  if (req.session?.authenticated === true) return next();
+  return res.status(401).json({ error: "Требуется авторизация" });
+}
+
 app.get("/health", (_req, res) => {
   res.status(200).json({ ok: true, service: "nova-ai-api" });
 });
 
-app.get("/api/status", (_req, res) => {
-  res.json({ name: "NOVA AI", status: "initializing" });
+app.get("/api/auth/me", (req, res) => {
+  res.json({ authenticated: req.session?.authenticated === true });
+});
+
+app.post("/api/auth/login", loginLimiter, (req, res, next) => {
+  const password = req.body?.password;
+  if (typeof password !== "string" || password.length < 1 || password.length > 1024) {
+    return res.status(400).json({ error: "Введите пароль" });
+  }
+  if (!passwordMatches(password)) {
+    return res.status(401).json({ error: "Неверный пароль" });
+  }
+  req.session.regenerate((err) => {
+    if (err) return next(err);
+    req.session.authenticated = true;
+    req.session.save((saveErr) => {
+      if (saveErr) return next(saveErr);
+      res.json({ ok: true });
+    });
+  });
+});
+
+app.post("/api/auth/logout", requireAuth, (req, res, next) => {
+  req.session.destroy((err) => {
+    if (err) return next(err);
+    res.clearCookie("nova.sid", { httpOnly: true, sameSite: "strict", secure: process.env.NODE_ENV === "production" });
+    res.json({ ok: true });
+  });
+});
+
+app.get("/api/status", requireAuth, (_req, res) => {
+  res.json({ name: "NOVA AI", status: "interface-ready", model: "not-connected" });
+});
+
+app.post("/api/chat", requireAuth, (_req, res) => {
+  res.status(503).json({ error: "Модель NOVA ещё обучается и пока не подключена к чату." });
+});
+
+app.use(express.static(path.join(__dirname, "../public"), {
+  index: false,
+  etag: true,
+  maxAge: process.env.NODE_ENV === "production" ? "1h" : 0
+}));
+
+app.get("/", (_req, res) => {
+  res.sendFile(path.join(__dirname, "../public/index.html"));
 });
 
 app.use((err, _req, res, _next) => {
