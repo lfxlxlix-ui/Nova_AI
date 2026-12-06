@@ -42,6 +42,14 @@
           <div class="feature"><span class="dot"></span><p><strong>Статус:</strong> подготовка обучающей системы</p></div>
           <div class="feature"><span class="dot"></span><p><strong>Словарь:</strong> загрузи TXT-файл, где слова разделены запятыми.</p></div>
           <div style="margin-top:22px">
+            <label for="manualWord">Добавить слово вручную</label>
+            <div class="chat-row" style="margin-top:0">
+              <input id="manualWord" type="text" maxlength="100" placeholder="Например: привет" autocomplete="off">
+              <button id="addWord" class="primary" type="button">Добавить</button>
+            </div>
+            <p id="manualWordStatus" role="status" aria-live="polite" style="margin-top:10px">NOVA проверит, есть ли слово в памяти.</p>
+          </div>
+          <div style="margin-top:22px">
             <label for="wordsFile">Файл со словами (.txt)</label>
             <input id="wordsFile" type="file" accept=".txt,text/plain">
             <button id="uploadWords" class="primary" type="button" style="margin-top:14px">Загрузить слова</button>
@@ -112,6 +120,34 @@
         button.disabled = false;
         button.textContent = "Войти в NOVA";
       }
+    });
+    $("addWord").addEventListener("click", async () => {
+      const input = $("manualWord");
+      const status = $("manualWordStatus");
+      const button = $("addWord");
+      const word = input.value.trim();
+      if (!word) { status.textContent = "Сначала введи слово."; return; }
+      button.disabled = true;
+      status.textContent = "Проверяю память NOVA...";
+      try {
+        const response = await fetch("/api/training/word", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ word })
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Не удалось добавить слово");
+        status.textContent = data.message;
+        if (data.added) input.value = "";
+      } catch (error) {
+        status.textContent = error.message || "Ошибка соединения.";
+      } finally {
+        button.disabled = false;
+      }
+    });
+    $("manualWord").addEventListener("keydown", (event) => {
+      if (event.key === "Enter") $("addWord").click();
     });
     $("uploadWords").addEventListener("click", async () => {
       const file = $("wordsFile").files?.[0];
