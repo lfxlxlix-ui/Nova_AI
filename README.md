@@ -1,24 +1,23 @@
 # NOVA AI
 
-Private, single-user AI assistant.
+Private, single-user workspace for the NOVA AI project.
 
-## Architecture
-- Node.js API (Express)
-- PostgreSQL on Neon for users, conversations, messages, and audit events
-- Web client (to be added)
-- Render for hosting (deployment configuration to be added)
+## Current state
+- Password-protected web interface.
+- Bottom navigation: Training and Chat.
+- Session-based authentication backed by PostgreSQL.
+- The model is not connected yet; the chat endpoint intentionally returns 503 until a model is implemented.
 
-## Security principles
-- Never send passwords, API keys, or database URLs to the language model.
-- Store credentials encrypted with a key kept outside PostgreSQL and Git.
-- Prefer OAuth and narrowly scoped tokens; require user approval for consequential actions.
-- Require a separate confirmation for destructive actions.
-- Keep the application private and single-user.
+## Required environment variables
+- `DATABASE_URL`: Neon PostgreSQL connection string.
+- `SESSION_SECRET`: long, random session signing secret.
+- `AI_PASSWORD`: private access password. Configure this in the runtime environment (for example, Render Environment), not in source code.
+- `NODE_ENV=production` in production.
 
-## Development
+A GitHub Actions repository secret is only available to GitHub Actions workflows; it is not automatically exposed to a running Render service. Add the same `AI_PASSWORD` value to the Render service's environment variables. Never commit real secrets to this repository.
+
+## Run locally
 1. Copy `.env.example` to `.env`.
-2. Fill in secrets locally; never commit `.env`.
-3. Install dependencies with `npm install`.
-4. Run `npm run dev`.
-
-Database migrations live in `migrations/`.
+2. Fill in the required environment variables.
+3. Run `npm install`.
+4. Run `npm start`.
