@@ -170,18 +170,18 @@
         return;
       }
       button.disabled = true;
-      status.textContent = "Читаю файл...";
+      status.textContent = "Загружаю файл потоком...";
       try {
-        const content = await file.text();
+        const formData = new FormData();
+        formData.append("file", file, file.name);
         const response = await fetch("/api/training/words", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
           credentials: "same-origin",
-          body: JSON.stringify({ filename: file.name, content })
+          body: formData
         });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Не удалось загрузить файл");
-        status.textContent = `Добавлено новых слов: ${data.inserted}. Уже было в словаре: ${data.duplicates}. Всего записей: ${data.total}.`;
+        status.textContent = `Добавлено: ${data.inserted}. Дубликаты: ${data.duplicates}. Не добавлено из-за проверки: ${data.flaggedNotAdded}. Проверено: ${data.checked}; остальные сохранены без проверки. Всего: ${data.total}.`;
       } catch (error) {
         status.textContent = error.message || "Ошибка загрузки. Попробуй ещё раз.";
       } finally {
