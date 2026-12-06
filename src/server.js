@@ -225,8 +225,12 @@ async function parseWordUpload(req) {
         invalidReason = "Отдельное слово не должно превышать 100 символов.";
         return;
       }
+      if (words.has(word)) return;
+      if (words.size >= 10_000) {
+        invalidReason = "Допускается не более 10 000 уникальных слов за один файл.";
+        return;
+      }
       words.add(word);
-      if (words.size > 10_000) invalidReason = "Допускается не более 10 000 уникальных слов за один файл.";
     };
 
     parser.on("file", (field, stream, info) => {
@@ -245,6 +249,10 @@ async function parseWordUpload(req) {
         const parts = remainder.split(",");
         remainder = parts.pop() ?? "";
         for (const part of parts) addToken(part);
+        if (remainder.length > 100) {
+          invalidReason = "Отдельное слово не должно превышать 100 символов.";
+          remainder = remainder.slice(-100);
+        }
       });
       stream.on("limit", () => { invalidReason = "Файл слишком большой (максимум 100 МБ)."; });
       stream.on("end", () => {
