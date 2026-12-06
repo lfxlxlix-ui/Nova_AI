@@ -60,6 +60,24 @@ app.use(session({
   }
 }));
 
+app.use("/api", (req, res, next) => {
+  if (!["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) return next();
+  const origin = req.get("origin");
+  if (!origin) return res.status(403).json({ error: "Origin header required for state-changing requests." });
+  try {
+    const suppliedOrigin = new URL(origin).origin;
+    const expectedOrigin = process.env.APP_ORIGIN
+      ? new URL(process.env.APP_ORIGIN).origin
+      : new URL(`${req.protocol}://${req.get("host")}`).origin;
+    if (suppliedOrigin !== expectedOrigin) {
+      return res.status(403).json({ error: "Cross-origin request rejected." });
+    }
+    next();
+  } catch {
+    return res.status(403).json({ error: "Invalid request origin." });
+  }
+});
+
 app.use("/api/", rateLimit({
   windowMs: 60_000,
   limit: 60,
