@@ -21,3 +21,7 @@ A GitHub Actions repository secret is only available to GitHub Actions workflows
 2. Fill in the required environment variables.
 3. Run `npm install`.
 4. Run `npm start`.
+
+## NOVA 1.0 Astra Core
+
+The first independent PyTorch decoder-only Transformer prototype is in `nova_core/`. It includes a UTF-8 byte tokenizer, a training script, and a text-generation runner. See [NOVA_CORE.md](NOVA_CORE.md) for setup and training instructions. This core is an untrained prototype; it needs a suitable text corpus and GPU training before it can act as a useful assistant. The existing Render web app does not run model training.
