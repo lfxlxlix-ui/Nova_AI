@@ -388,6 +388,21 @@ app.post("/v1/chat/completions", externalApiLimiter, requireApiKey, async (req, 
       if (!item || !["user", "assistant"].includes(item.role) || typeof item.content !== "string" || item.content.length > 12000) return res.status(400).json({ error: { message: "Only user/assistant text messages are accepted; each content must be <= 12000 characters", type: "invalid_request_error" } });
       messages.push({ role: item.role, content: item.content });
     }
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS nova_system_rules (
+        id BIGSERIAL PRIMARY KEY,
+        rule_text TEXT NOT NULL UNIQUE,
+        enabled BOOLEAN NOT NULL DEFAULT TRUE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS nova_training_words (
+        word TEXT PRIMARY KEY,
+        source_filename TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
     const [rules, words] = await Promise.all([
       pool.query("SELECT rule_text FROM nova_system_rules WHERE enabled = TRUE ORDER BY id ASC LIMIT 100"),
       pool.query("SELECT word FROM nova_training_words ORDER BY created_at DESC LIMIT 300")
