@@ -1,10 +1,14 @@
 """Fast CPU smoke tests for the independent NOVA Core."""
 import unittest
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
 
 import torch
 
 from nova_core.model import NOVACore
 from nova_core.tokenizer import ByteTokenizer
+from nova_core.train import estimate_loss, load_corpus, save_checkpoint
 
 
 class TokenizerTests(unittest.TestCase):
@@ -19,6 +23,34 @@ class TokenizerTests(unittest.TestCase):
         self.assertEqual(ids[0], tokenizer.bos_id)
         self.assertEqual(ids[-1], tokenizer.eos_id)
         self.assertEqual(tokenizer.decode(ids), "тест")
+
+
+class TrainingUtilityTests(unittest.TestCase):
+    def test_load_corpus_reads_utf8_text(self):
+        tokenizer = ByteTokenizer()
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "sample.txt").write_text("Привет NOVA " * 20, encoding="utf-8")
+            tokens = load_corpus(Path(folder), tokenizer)
+        self.assertGreater(len(tokens), 100)
+        self.assertEqual(tokens.dtype, torch.long)
+
+    def test_validation_loss_is_finite(self):
+        model = NOVACore(width=32, layers=1, heads=4, context_length=16, dropout=0.0)
+        source = torch.randint(0, 258, (128,))
+        loss = estimate_loss(model, source, context=16, batch_size=2, device=torch.device("cpu"), batches=2)
+        self.assertTrue(torch.isfinite(torch.tensor(loss)).item())
+
+    def test_checkpoint_round_trip(self):
+        model = NOVACore(width=32, layers=1, heads=4, context_length=16)
+        optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
+        args = SimpleNamespace(steps=1, width=32)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "test.pt")
+            save_checkpoint(path, model, optimizer, 1, args, 4.2)
+            state = torch.load(path, map_location="cpu", weights_only=False)
+        self.assertEqual(state["training_steps"], 1)
+        self.assertEqual(state["config"]["width"], 32)
+        self.assertIn("optimizer_state", state)
 
 
 class ModelTests(unittest.TestCase):
