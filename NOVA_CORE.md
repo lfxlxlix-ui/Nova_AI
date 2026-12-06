@@ -29,15 +29,31 @@ Put UTF-8 .txt files in data/corpus/. The trainer reads files recursively. Use d
 
 This is only a first experiment. Increase data, context, model size, and training steps only when hardware allows. The checkpoint is written to checkpoints/nova-1.0-astra.pt.
 
+## Resume training
+
+Training checkpoints now include optimizer state and step metadata. To continue an existing run, keep the same corpus and architecture and increase the total target step count:
+
+    python -m nova_core.train --data data/corpus --steps 4000 --resume
+
+The trainer writes a recoverable checkpoint every 500 steps by default. Change the interval with `--save-every` and validation frequency with `--eval-every`. A checkpoint stores the model, optimizer and random-generator states; keep checkpoint files private if the corpus contains non-public material.
+
+## Evaluate a checkpoint
+
+Use a separate, held-out folder of text files:
+
+    python -m nova_core.evaluate --checkpoint checkpoints/nova-1.0-astra.pt --data data/evaluation
+
+The script reports byte-token cross-entropy and perplexity. These are training diagnostics, not proof of factual accuracy, instruction following, or safety.
+
 ## Generate text
 
     python -m nova_core.generate --checkpoint checkpoints/nova-1.0-astra.pt --prompt "Привет!"
 
 ## Next stages
 
-1. Add unit tests, checkpoint resume, and periodic saving.
-2. Build a safe inference service and connect it to the authenticated Node app.
-3. Retrieve the owner's approved vocabulary and ¡правило¡ rules as model context.
-4. Evaluate language quality, instruction following, reliability, and safety.
+1. Run the CPU smoke tests: `python -m unittest discover -s tests -v`.
+2. Collect a large, diverse, legally usable corpus and evaluate it on a held-out set.\n3. Build a safe inference service and connect it to the authenticated Node app.
+4. Retrieve the owner's approved vocabulary and ¡правило¡ rules as model context.
+5. Evaluate language quality, instruction following, reliability, and safety.
 
 The existing Render Node service is unchanged by these Python files. Train on a suitable local GPU or dedicated compute machine, not on the current small web-service instance.
