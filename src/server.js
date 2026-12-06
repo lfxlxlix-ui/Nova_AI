@@ -200,18 +200,19 @@ app.post("/api/chat", requireAuth, async (req, res, next) => {
       if (!rule) return res.status(400).json({ error: "После ¡правило¡ напиши текст правила." });
       if (rule.length > 2000) return res.status(400).json({ error: "Правило слишком длинное (максимум 2000 символов)." });
       await pool.query(`
-        CREATE TABLE IF NOT EXISTS nova_training_rules (
+        CREATE TABLE IF NOT EXISTS nova_system_rules (
           id BIGSERIAL PRIMARY KEY,
           rule_text TEXT NOT NULL UNIQUE,
+          enabled BOOLEAN NOT NULL DEFAULT TRUE,
           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
       `);
       const saved = await pool.query(
-        "INSERT INTO nova_training_rules (rule_text) VALUES ($1) ON CONFLICT (rule_text) DO NOTHING RETURNING id",
+        "INSERT INTO nova_system_rules (rule_text) VALUES ($1) ON CONFLICT (rule_text) DO NOTHING RETURNING id",
         [rule]
       );
-      if (saved.rowCount === 0) return res.json({ ok: true, type: "rule", saved: false, reply: "Такое правило уже сохранено." });
-      return res.json({ ok: true, type: "rule", saved: true, reply: "Правило сохранено в памяти NOVA. Спасибо! Применять его модель сможет после подключения языковой модели." });
+      if (saved.rowCount === 0) return res.json({ ok: true, type: "system_rule", saved: false, reply: "Такое системное правило уже сохранено." });
+      return res.json({ ok: true, type: "system_rule", saved: true, reply: "Системное правило сохранено отдельно от словаря. Оно будет передаваться модели после подключения слоя системных инструкций." });
     }
     return res.status(503).json({ error: "Обычный чат пока не подключён. Правила можно сохранять сообщением, начинающимся с ¡правило¡." });
   } catch (error) {
