@@ -67,6 +67,15 @@
           <div id="apiKeyList" style="margin-top:16px"></div>
           <p style="margin-top:14px">API endpoint: <code>/v1/chat/completions</code>. Не вставляй секретный ключ в публичный frontend-код.</p>
         </div>
+        <div class="card">
+          <h2>Долговременная память</h2>
+          <p>Сохраняй полезные заметки, которые NOVA сможет учитывать в будущих диалогах. Не записывай сюда пароли, ключи и другие секреты.</p>
+          <label for="memoryInput">Новая заметка (до 1000 символов)</label>
+          <textarea id="memoryInput" maxlength="1000" style="width:100%;min-height:84px;margin-top:8px;background:#090d18;color:var(--text);border:1px solid var(--line);border-radius:12px;padding:12px"></textarea>
+          <button id="saveMemory" class="primary" type="button" style="margin-top:10px">Сохранить в память</button>
+          <p id="memoryStatus" role="status" aria-live="polite" style="margin-top:10px"></p>
+          <div id="memoryList" style="margin-top:14px"></div>
+        </div>
       </section>
       <section id="chatView" class="view">
         <div class="eyebrow">NOVA / CHAT</div><h1>Чат с NOVA.</h1>
@@ -95,7 +104,7 @@
       $("trainingTab").classList.toggle("active", name === "training");
       $("chatTab").classList.toggle("active", name === "chat");
     }
-    $("trainingTab").addEventListener("click", () => { showView("training"); loadApiKeys(); });
+    $("trainingTab").addEventListener("click", () => { showView("training"); loadApiKeys(); loadMemories(); });
     $("chatTab").addEventListener("click", () => showView("chat"));
     async function checkSession() {
       try {
@@ -219,6 +228,55 @@
         if (!data.keys.length) list.textContent = "Пока нет созданных API-ключей.";
       } catch (error) { $("apiKeyStatus").textContent = error.message; }
     }
+    async function loadMemories() {
+      const list = $("memoryList");
+      try {
+        const response = await fetch("/api/memory", { credentials: "same-origin" });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Не удалось загрузить память");
+        list.textContent = "";
+        for (const item of data.memories) {
+          const row = document.createElement("div");
+          row.className = "feature";
+          const note = document.createElement("p");
+          note.textContent = item.memory_text;
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.className = "nav-btn";
+          remove.textContent = "Удалить";
+          remove.addEventListener("click", async () => {
+            if (!confirm("Удалить эту заметку из памяти NOVA?")) return;
+            const result = await fetch("/api/memory/" + item.id, { method: "DELETE", credentials: "same-origin" });
+            if (result.ok) loadMemories();
+            else $("memoryStatus").textContent = "Не удалось удалить заметку.";
+          });
+          row.append(note, remove);
+          list.appendChild(row);
+        }
+        if (!data.memories.length) list.textContent = "Пока нет сохранённых заметок.";
+      } catch (error) { $("memoryStatus").textContent = error.message; }
+    }
+    $("saveMemory").addEventListener("click", async () => {
+      const input = $("memoryInput");
+      const memory = input.value.trim();
+      if (!memory) { $("memoryStatus").textContent = "Сначала напиши заметку."; return; }
+      const button = $("saveMemory");
+      button.disabled = true;
+      try {
+        const response = await fetch("/api/memory", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ memory })
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Не удалось сохранить заметку");
+        input.value = "";
+        $("memoryStatus").textContent = "Заметка сохранена и будет доступна в следующих диалогах.";
+        loadMemories();
+      } catch (error) { $("memoryStatus").textContent = error.message; }
+      finally { button.disabled = false; }
+    });
     $("createApiKey").addEventListener("click", async () => {
       const name = $("apiKeyName").value.trim();
       if (!name) { $("apiKeyStatus").textContent = "Введи название подключения."; return; }
