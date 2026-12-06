@@ -188,6 +188,35 @@ app.post("/api/training/words", requireAuth, async (req, res, next) => {
   }
 });
 
+app.get("/api/system-rules", requireAuth, async (_req, res, next) => {
+  try {
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS nova_system_rules (
+        id BIGSERIAL PRIMARY KEY,
+        rule_text TEXT NOT NULL UNIQUE,
+        enabled BOOLEAN NOT NULL DEFAULT TRUE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    const result = await pool.query(
+      "SELECT id, rule_text, created_at FROM nova_system_rules WHERE enabled = TRUE ORDER BY id ASC"
+    );
+    res.json({
+      ok: true,
+      rules: result.rows,
+      base_policy: [
+        "Do not assist with unauthorized access to accounts, websites, devices, or systems.",
+        "Do not steal, expose, or distribute private or personal data.",
+        "Do not facilitate serious harm to people.",
+        "Protect passwords, tokens, and other secrets.",
+        "Do not claim an action succeeded unless it actually succeeded."
+      ]
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.post("/api/chat", requireAuth, async (req, res, next) => {
   try {
     const message = req.body?.message;
