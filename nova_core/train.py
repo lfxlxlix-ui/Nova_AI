@@ -1,5 +1,6 @@
 """Train NOVA Core from UTF-8 text files in data/corpus/."""
 import argparse
+from array import array
 import json
 import random
 from pathlib import Path
@@ -15,18 +16,23 @@ def load_corpus(folder: Path, tokenizer: ByteTokenizer) -> torch.Tensor:
     files = sorted(folder.rglob("*.txt"))
     if not files:
         raise SystemExit(f"No .txt training files found in {folder}")
-    chunks = []
+    # uint16 stores all 258 tokenizer IDs compactly before conversion to torch.long.
+    ids = array("H")
     total_chars = 0
     for path in files:
-        text = path.read_text(encoding="utf-8", errors="replace").strip()
-        if text:
-            chunks.append(tokenizer.encode(text + "\n", add_eos=True))
-            total_chars += len(text)
-    ids = [token for chunk in chunks for token in chunk]
+        file_has_text = False
+        with path.open("r", encoding="utf-8", errors="replace") as source:
+            for line in source:
+                if line:
+                    ids.extend(tokenizer.encode(line))
+                    total_chars += len(line)
+                    file_has_text = True
+        if file_has_text:
+            ids.append(tokenizer.eos_id)
     if len(ids) < 100:
         raise SystemExit("Corpus too small: add at least 100 bytes of text.")
     print(f"Loaded {len(files)} files, {total_chars:,} characters and {len(ids):,} byte-tokens")
-    return torch.tensor(ids, dtype=torch.long)
+    return torch.frombuffer(ids, dtype=torch.uint16).to(dtype=torch.long)
 
 
 def save_checkpoint(path: Path, model, optimizer, step: int, args, best_val: float) -> None:
