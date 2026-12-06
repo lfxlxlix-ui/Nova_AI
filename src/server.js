@@ -259,7 +259,7 @@ app.post("/api/chat", requireAuth, async (req, res, next) => {
       if (saved.rowCount === 0) return res.json({ ok: true, type: "system_rule", saved: false, reply: "Такое системное правило уже сохранено." });
       return res.json({ ok: true, type: "system_rule", saved: true, reply: "Системное правило сохранено отдельно от словаря. Оно будет передаваться модели после подключения слоя системных инструкций." });
     }
-    const baseUrl = process.env.AI_BASE_URL?.replace(/\\/+$/, "");
+    const baseUrl = process.env.AI_BASE_URL?.replace(/\/+$/, "");
     const apiKey = process.env.AI_API_KEY;
     const model = process.env.AI_MODEL;
     if (!baseUrl || !apiKey || !model) {
